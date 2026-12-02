@@ -186,6 +186,37 @@ class CompaniesController < ApplicationController
 end
 ```
 
+### Text Matching on a Relation (PostgreSQL)
+
+`Noiseless::TextMatch` applies the PostgreSQL adapter's match SQL to a relation you already
+have, so scoping, joins and ordering stay yours:
+
+```ruby
+scope = Company.where(owner: current_user).joins(:country)
+
+Noiseless::TextMatch.apply(scope, params[:q], folded: %w[name countries.name], contains: :vat_number)
+```
+
+A row matches when any listed field does.
+
+- `contains:` matches substrings ignoring case. Use it for identifiers and codes.
+- `folded:` matches substrings ignoring case and accents (`unaccent`). Use it for names in
+  a filter: `muller` finds `Müller`.
+- `fuzzy:` is `folded:` plus `pg_trgm` similarity, which also finds misspellings (and
+  look-alikes: `Australia` finds `Austria`). Use it for ranked search.
+- `%`, `_` and `\` in the query are literal. A blank query returns the relation unchanged.
+- Fields are column names, left unqualified as in hand-written SQL, or `table.column` /
+  `schema.table.column` for joined tables. Unknown qualified columns raise `ArgumentError`.
+
+`unaccent()` is not immutable, so PostgreSQL cannot index it. Define the wrapper once
+(e.g. in a migration) and `folded:`/`fuzzy:` use it, which makes them indexable:
+
+```ruby
+execute Noiseless::TextMatch::UNACCENT_FUNCTION_SQL
+add_index :companies, "noiseless_unaccent(name::text) gin_trgm_ops", using: :gin
+add_index :orders, "(reference::text) gin_trgm_ops", using: :gin   # for contains:
+```
+
 ## Testing
 
 Add to `test/test_helper.rb`:

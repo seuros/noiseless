@@ -46,53 +46,23 @@ module Noiseless
         end
 
         def apply_match(scope, node, model)
-          field = node.field.to_s
-          value = node.value.to_s
-
-          # Mapping-only fields (denormalized into a search index, not columns)
-          # cannot be satisfied here; fail closed rather than matching everything.
-          return scope.none unless column?(model, field)
-
-          # Use pg_trgm similarity for fuzzy matching, accent-insensitive when
-          # the unaccent extension is present.
-          if trgm_available? && text_column?(model, field)
-            scope.where(
-              "#{fuzzy_column(field)} % #{fuzzy_param} OR " \
-              "#{fuzzy_column(field)} ILIKE #{fuzzy_param}",
-              value,
-              "%#{sanitize_like(value)}%"
-            )
-          else
-            # Fallback to ILIKE
-            scope.where("#{quoted_column(field)} ILIKE ?", "%#{sanitize_like(value)}%")
-          end
+          text_match(scope, node.value, [node.field], model)
         end
 
         def apply_multi_match(scope, node, model)
-          query = node.query.to_s
-          # Drop mapping-only fields; if none of the requested fields are real
-          # columns the query cannot be satisfied — fail closed.
-          fields = node.fields.map(&:to_s).select { |field| column?(model, field) }
+          text_match(scope, node.query, node.fields, model)
+        end
+
+        # Mapping-only fields (denormalized into a search index, not columns)
+        # cannot be satisfied here; fail closed rather than matching everything.
+        # Text columns match fuzzily; other columns as case-insensitive substrings.
+        def text_match(scope, query, fields, model)
+          fields = fields.map(&:to_s).select { |field| column?(model, field) }
           return scope.none if fields.empty?
 
-          conditions = fields.map do |field|
-            if trgm_available? && text_column?(model, field)
-              "(#{fuzzy_column(field)} % #{fuzzy_param} OR " \
-                "#{fuzzy_column(field)} ILIKE #{fuzzy_param})"
-            else
-              "#{quoted_column(field)} ILIKE ?"
-            end
-          end
-
-          params = fields.flat_map do |field|
-            if trgm_available? && text_column?(model, field)
-              [query, "%#{sanitize_like(query)}%"]
-            else
-              ["%#{sanitize_like(query)}%"]
-            end
-          end
-
-          scope.where(conditions.join(" OR "), *params)
+          table = model.table_name
+          text, other = fields.partition { |field| text_column?(model, field) }.map { |group| group.map { "#{table}.#{it}" } }
+          TextMatch.apply(scope, query, fuzzy: text, contains: other)
         end
 
         def apply_wildcard(scope, node, model = nil)
@@ -121,7 +91,7 @@ module Noiseless
         def apply_prefix(scope, node, model = nil)
           return scope.none if model && !column?(model, node.field.to_s)
 
-          scope.where("#{quoted_column(node.field.to_s)} ILIKE ?", "#{sanitize_like(node.value)}%")
+          scope.where("#{quoted_column(node.field.to_s)} ILIKE ?", "#{TextMatch.escape_like(node.value)}%")
         end
 
         def apply_filter_clauses(scope, filter_nodes, model = nil)
@@ -207,14 +177,6 @@ module Noiseless
           scope.limit(per_page).offset(offset)
         end
 
-        def trgm_available?
-          @trgm_available ||= available_extensions.include?("pg_trgm")
-        end
-
-        def unaccent_available?
-          @unaccent_available ||= available_extensions.include?("unaccent")
-        end
-
         def column?(model, field)
           model.columns_hash.key?(field.to_s)
         end
@@ -233,21 +195,8 @@ module Noiseless
           value.is_a?(Hash) && value.any? && (value.keys.map(&:to_sym) - Noiseless::Adapter::RANGE_OPERATORS).empty?
         end
 
-        def fuzzy_column(field)
-          unaccent_available? ? "unaccent(#{quoted_column(field)})" : quoted_column(field)
-        end
-
-        def fuzzy_param
-          unaccent_available? ? "unaccent(?)" : "?"
-        end
-
         def quoted_column(field)
           ActiveRecord::Base.connection.quote_column_name(field)
-        end
-
-        def sanitize_like(value)
-          # Escape special LIKE characters
-          value.to_s.gsub(/[%_\\]/) { |x| "\\#{x}" }
         end
 
         def parse_distance(distance)

@@ -227,7 +227,8 @@ class PostgresqlIntegrationTest < PostgresqlSearchCase
   test "match omits unaccent when the extension is unavailable" do
     node = Noiseless::AST::Match.new(:title, "cafe")
 
-    @adapter.stub(:unaccent_available?, false) do
+    no_unaccent = Noiseless::TextMatch::Capabilities.new(trgm: true, unaccent: false, unaccent_function: false)
+    Noiseless::TextMatch.stub(:capabilities, no_unaccent) do
       scope = @adapter.send(:apply_match, Article.all, node, Article)
       assert_not_includes scope.to_sql, "unaccent("
     end
