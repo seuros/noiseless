@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/seuros/noiseless/compare/noiseless/v0.9.0...noiseless/v0.10.0) (2026-12-02)
+
+
+### Features
+
+* **postgresql:** add TextMatch for case- and accent-insensitive matching on a relation ([#23](https://github.com/seuros/noiseless/issues/23)) ([6e31601](https://github.com/seuros/noiseless/commit/6e3160150a71c5db2e7e561877401cf6126ff34d))
+
 ## [0.9.0](https://github.com/seuros/noiseless/compare/noiseless/v0.8.0...noiseless/v0.9.0) (2026-10-22)
 
 
